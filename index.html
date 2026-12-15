@@ -237,7 +237,7 @@
         <div class="quote-copy">
           <span class="eyebrow" data-en="Request a quote" data-ar="اطلب عرض سعر">Request a quote</span>
           <h2 data-en="Prepare your request in one minute." data-ar="جهّز طلبك في دقيقة.">Prepare your request in one minute.</h2>
-          <p data-en="Choose the material, colour and city. Then press the WhatsApp or email button. Your message opens ready to send. You can attach your file there." data-ar="اختر الخامة واللون والمدينة. ثم اضغط زر واتساب أو البريد الإلكتروني. تفتح رسالتك جاهزة للإرسال، ويمكنك إرفاق ملفك هناك.">Choose the material, colour and city. Then press the WhatsApp or email button. Your message opens ready to send. You can attach your file there.</p>
+          <p data-en="Choose the material, colour and city. Add your STL file to see its size and rough weight. Then press the WhatsApp or email button. Your message opens ready to send, with the file details included. Attach the file there." data-ar="اختر الخامة واللون والمدينة. أضف ملف STL لترى أبعاده ووزنه التقديري. ثم اضغط زر واتساب أو البريد الإلكتروني. تفتح رسالتك جاهزة للإرسال مع تفاصيل الملف، وتُرفق الملف هناك.">Choose the material, colour and city. Add your STL file to see its size and rough weight. Then press the WhatsApp or email button. Your message opens ready to send, with the file details included. Attach the file there.</p>
           <ul class="quote-points">
             <li><span class="check" aria-hidden="true">✓</span><span data-en="No account or online payment needed" data-ar="لا تحتاج إلى حساب أو دفع أونلاين">No account or online payment needed</span></li>
             <li><span class="check" aria-hidden="true">✓</span><span data-en="Send STL, OBJ or 3MF — up to 30 MB" data-ar="أرسل STL أو OBJ أو 3MF — حتى 30 ميجابايت">Send STL, OBJ or 3MF — up to 30 MB</span></li>
@@ -250,6 +250,18 @@
         </div>
 
         <form class="quote-card" id="quoteForm" novalidate>
+          <div class="upload-field">
+            <label for="stlFile" data-en="Your 3D file (optional)" data-ar="ملفك ثلاثي الأبعاد (اختياري)">Your 3D file (optional)</label>
+            <label class="dropzone" id="stlDrop" for="stlFile">
+              <input id="stlFile" type="file" accept=".stl,model/stl">
+              <span class="drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 15v3.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V15"/></svg></span>
+              <span class="drop-copy">
+                <strong data-en="Choose an STL file" data-ar="اختر ملف STL">Choose an STL file</strong>
+                <small data-en="Drag it here or click. We read it on your device to estimate size and weight." data-ar="اسحبه هنا أو اضغط. نقرأه على جهازك لتقدير الأبعاد والوزن.">Drag it here or click. We read it on your device to estimate size and weight.</small>
+              </span>
+            </label>
+            <div id="stlResult" class="stl-result" hidden></div>
+          </div>
           <div class="form-row">
             <div class="field">
               <label for="quoteMaterial" data-en="Material" data-ar="الخامة">Material</label>
@@ -288,7 +300,7 @@
               <span data-en="Send by email" data-ar="أرسل بالبريد">Send by email</span>
             </a>
           </div>
-          <p class="form-note" data-en="This form does not send a price automatically. We review your file and reply with the final quote." data-ar="هذا النموذج لا يحسب السعر تلقائياً. نراجع ملفك ونرد بعرض السعر النهائي.">This form does not send a price automatically. We review your file and reply with the final quote.</p>
+          <p class="form-note" data-en="The STL results are rough estimates, not a final price. We review your file and reply with the final quote." data-ar="نتائج ملف STL تقديرية وليست سعراً نهائياً. نراجع ملفك ونرد بعرض السعر النهائي.">The STL results are rough estimates, not a final price. We review your file and reply with the final quote.</p>
         </form>
       </div>
     </section>

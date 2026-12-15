@@ -31,15 +31,15 @@
   ];
 
   var MATERIALS = [
-    { slug: "pla", nameEn: "PLA", nameAr: "PLA", price: 3.25, colors: COLORS },
-    { slug: "pla-plus", nameEn: "PLA+", nameAr: "PLA+", price: 3.5, colors: COLORS.filter(function (c) { return ["Black", "White", "Grey", "Red", "Orange", "Yellow", "Silver"].indexOf(c.en) >= 0; }) },
-    { slug: "matte-pla", nameEn: "Matte PLA", nameAr: "Matte PLA", price: 3.75, colors: COLORS },
-    { slug: "silk-pla", nameEn: "Silk PLA", nameAr: "Silk PLA", price: 4, colors: COLORS },
-    { slug: "petg", nameEn: "PETG", nameAr: "PETG", price: 4, colors: COLORS },
-    { slug: "abs", nameEn: "ABS", nameAr: "ABS", price: 4.75, colors: COLORS },
-    { slug: "asa", nameEn: "ASA", nameAr: "ASA", price: 5, colors: COLORS },
-    { slug: "pla-cf", nameEn: "PLA-CF", nameAr: "PLA-CF", price: 6, colors: COLORS },
-    { slug: "tpu", nameEn: "TPU", nameAr: "TPU", price: 6, colors: COLORS.filter(function (c) { return ["Black", "White", "Grey", "Red"].indexOf(c.en) >= 0; }) }
+    { slug: "pla", nameEn: "PLA", nameAr: "PLA", price: 3.25, density: 1.24, colors: COLORS },
+    { slug: "pla-plus", nameEn: "PLA+", nameAr: "PLA+", price: 3.5, density: 1.24, colors: COLORS.filter(function (c) { return ["Black", "White", "Grey", "Red", "Orange", "Yellow", "Silver"].indexOf(c.en) >= 0; }) },
+    { slug: "matte-pla", nameEn: "Matte PLA", nameAr: "Matte PLA", price: 3.75, density: 1.25, colors: COLORS },
+    { slug: "silk-pla", nameEn: "Silk PLA", nameAr: "Silk PLA", price: 4, density: 1.24, colors: COLORS },
+    { slug: "petg", nameEn: "PETG", nameAr: "PETG", price: 4, density: 1.27, colors: COLORS },
+    { slug: "abs", nameEn: "ABS", nameAr: "ABS", price: 4.75, density: 1.04, colors: COLORS },
+    { slug: "asa", nameEn: "ASA", nameAr: "ASA", price: 5, density: 1.07, colors: COLORS },
+    { slug: "pla-cf", nameEn: "PLA-CF", nameAr: "PLA-CF", price: 6, density: 1.3, colors: COLORS },
+    { slug: "tpu", nameEn: "TPU", nameAr: "TPU", price: 6, density: 1.21, colors: COLORS.filter(function (c) { return ["Black", "White", "Grey", "Red"].indexOf(c.en) >= 0; }) }
   ];
 
   var SERVICES = [
@@ -217,6 +217,234 @@
     updateQuoteLinks();
   }
 
+  var MAX_STL_BYTES = 30 * 1024 * 1024;
+  var BUILD_LIMIT_MM = 256;
+  var INFILL_FACTOR = 0.24 + 0.2 * 0.76; // 20% infill, standard settings (rough model)
+  var uploadState = null;
+  var uploadError = "";
+
+  function formatBytes(bytes) {
+    if (bytes >= 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2).replace(/\.?0+$/, "") + " MB";
+    if (bytes >= 1024) return Math.round(bytes / 1024) + " KB";
+    return bytes + " B";
+  }
+  function formatDim(n) { return String(Math.round(n * 10) / 10); }
+  function formatGrams(g) { return g < 10 ? g.toFixed(1) : String(Math.round(g)); }
+  function formatCount(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+
+  function finishMesh(triangles, minX, minY, minZ, maxX, maxY, maxZ, sixVol) {
+    if (!isFinite(minX) || !isFinite(maxX)) return null;
+    if (maxX - minX <= 0 && maxY - minY <= 0 && maxZ - minZ <= 0) return null;
+    return {
+      triangles: triangles,
+      dims: { x: maxX - minX, y: maxY - minY, z: maxZ - minZ },
+      volumeCm3: Math.abs(sixVol) / 6 / 1000
+    };
+  }
+
+  function parseBinaryStl(buffer, n) {
+    var dv = new DataView(buffer);
+    var minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    var sum = 0;
+    for (var i = 0; i < n; i++) {
+      var o = 84 + i * 50 + 12;
+      var x1 = dv.getFloat32(o, true), y1 = dv.getFloat32(o + 4, true), z1 = dv.getFloat32(o + 8, true);
+      var x2 = dv.getFloat32(o + 12, true), y2 = dv.getFloat32(o + 16, true), z2 = dv.getFloat32(o + 20, true);
+      var x3 = dv.getFloat32(o + 24, true), y3 = dv.getFloat32(o + 28, true), z3 = dv.getFloat32(o + 32, true);
+      if (!(isFinite(x1) && isFinite(y1) && isFinite(z1) && isFinite(x2) && isFinite(y2) && isFinite(z2) && isFinite(x3) && isFinite(y3) && isFinite(z3))) continue;
+      if (x1 < minX) minX = x1; if (x1 > maxX) maxX = x1;
+      if (y1 < minY) minY = y1; if (y1 > maxY) maxY = y1;
+      if (z1 < minZ) minZ = z1; if (z1 > maxZ) maxZ = z1;
+      if (x2 < minX) minX = x2; if (x2 > maxX) maxX = x2;
+      if (y2 < minY) minY = y2; if (y2 > maxY) maxY = y2;
+      if (z2 < minZ) minZ = z2; if (z2 > maxZ) maxZ = z2;
+      if (x3 < minX) minX = x3; if (x3 > maxX) maxX = x3;
+      if (y3 < minY) minY = y3; if (y3 > maxY) maxY = y3;
+      if (z3 < minZ) minZ = z3; if (z3 > maxZ) maxZ = z3;
+      sum += x1 * (y2 * z3 - z2 * y3) - y1 * (x2 * z3 - z2 * x3) + z1 * (x2 * y3 - y2 * x3);
+    }
+    return finishMesh(n, minX, minY, minZ, maxX, maxY, maxZ, sum);
+  }
+
+  function parseAsciiStl(text) {
+    var re = /vertex\s+([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s+([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)\s+([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)/g;
+    var m;
+    var minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    var sum = 0, tris = 0, k = 0;
+    var v = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    while ((m = re.exec(text))) {
+      var x = parseFloat(m[1]), y = parseFloat(m[2]), z = parseFloat(m[3]);
+      if (!isFinite(x) || !isFinite(y) || !isFinite(z)) continue;
+      v[k++] = x; v[k++] = y; v[k++] = z;
+      if (k === 9) {
+        for (var j = 0; j < 9; j += 3) {
+          var vx = v[j], vy = v[j + 1], vz = v[j + 2];
+          if (vx < minX) minX = vx; if (vx > maxX) maxX = vx;
+          if (vy < minY) minY = vy; if (vy > maxY) maxY = vy;
+          if (vz < minZ) minZ = vz; if (vz > maxZ) maxZ = vz;
+        }
+        sum += v[0] * (v[4] * v[8] - v[5] * v[7]) - v[1] * (v[3] * v[8] - v[5] * v[6]) + v[2] * (v[3] * v[7] - v[4] * v[6]);
+        tris++;
+        k = 0;
+      }
+    }
+    return finishMesh(tris, minX, minY, minZ, maxX, maxY, maxZ, sum);
+  }
+
+  function parseStl(buffer) {
+    var dv = new DataView(buffer);
+    if (buffer.byteLength >= 84) {
+      var n = dv.getUint32(80, true);
+      if (n > 0 && 84 + n * 50 === buffer.byteLength) return parseBinaryStl(buffer, n);
+    }
+    var text = new TextDecoder("utf-8").decode(new Uint8Array(buffer));
+    if (/^\s*solid/i.test(text) || /facet\s+normal/i.test(text) || /vertex\s/i.test(text)) return parseAsciiStl(text);
+    if (buffer.byteLength >= 84) {
+      var n2 = dv.getUint32(80, true);
+      if (n2 > 0 && 84 + n2 * 50 <= buffer.byteLength) return parseBinaryStl(buffer, n2);
+    }
+    return null;
+  }
+
+  function currentMaterial() {
+    var matSel = $("quoteMaterial");
+    return MATERIALS.filter(function (m) { return m.slug === (matSel ? matSel.value : ""); })[0] || MATERIALS[0];
+  }
+
+  function currentQty() {
+    var qtyEl = $("quoteQty");
+    return Math.max(1, parseInt((qtyEl && qtyEl.value) || "1", 10) || 1);
+  }
+
+  function estimateFor(mat) {
+    if (!uploadState || uploadState.loading) return null;
+    if (!(uploadState.volumeCm3 > 0.001)) return null;
+    var grams = uploadState.volumeCm3 * INFILL_FACTOR * (mat.density || 1.24);
+    return { grams: grams, cost: grams * mat.price };
+  }
+
+  function handleStlFile(file) {
+    if (!file) return;
+    var name = file.name || "model.stl";
+    uploadError = "";
+    uploadState = null;
+    if (!/\.stl$/i.test(name)) { setUploadError("type"); return; }
+    if (file.size > MAX_STL_BYTES) { setUploadError("size"); return; }
+    if (file.size < 15) { setUploadError("empty"); return; }
+    uploadState = { loading: true, name: name, size: file.size };
+    updateQuoteLinks();
+    var reader = new FileReader();
+    reader.onload = function () {
+      var parsed = null;
+      try { parsed = parseStl(reader.result); } catch (e) { parsed = null; }
+      if (!parsed || !parsed.triangles) { setUploadError("read"); return; }
+      uploadState = { loading: false, name: name, size: file.size, triangles: parsed.triangles, dims: parsed.dims, volumeCm3: parsed.volumeCm3 };
+      updateQuoteLinks();
+    };
+    reader.onerror = function () { setUploadError("read"); };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function setUploadError(key) {
+    var input = $("stlFile");
+    if (input) input.value = "";
+    uploadState = null;
+    uploadError = key || "";
+    updateQuoteLinks();
+  }
+
+  function removeStl() {
+    var input = $("stlFile");
+    if (input) input.value = "";
+    uploadState = null;
+    uploadError = "";
+    updateQuoteLinks();
+  }
+
+  function stlStat(label, value) {
+    return '<div class="stl-stat"><span>' + esc(label) + '</span><strong>' + esc(value) + '</strong></div>';
+  }
+
+  function renderStlResult() {
+    var box = $("stlResult");
+    if (!box) return;
+    var isAr = lang === "ar";
+    if (!uploadState && !uploadError) { box.hidden = true; box.innerHTML = ""; return; }
+    box.hidden = false;
+    if (uploadError) {
+      var msgs = {
+        type: isAr ? "اختر ملف STL فقط. لملفات OBJ أو 3MF أرسلها على واتساب أو البريد." : "Choose an STL file only. For OBJ or 3MF, send the file on WhatsApp or email.",
+        size: isAr ? "الملف أكبر من 30 ميجابايت. أرسله على واتساب أو البريد." : "The file is bigger than 30 MB. Send it on WhatsApp or email.",
+        read: isAr ? "تعذر قراءة هذا الملف. تأكد أنه ملف STL صالح، أو أرسله على واتساب أو البريد." : "We could not read this file. Check that it is a valid STL, or send it on WhatsApp or email.",
+        empty: isAr ? "هذا الملف فارغ أو تالف." : "This file is empty or damaged."
+      };
+      box.innerHTML = '<p class="stl-error">' + esc(msgs[uploadError] || msgs.read) + '</p>';
+      return;
+    }
+    if (uploadState.loading) {
+      box.innerHTML = '<div class="stl-file"><span>' + esc(uploadState.name) + ' <small>· ' + formatBytes(uploadState.size) + '</small></span></div>' +
+        '<p class="stl-note">' + (isAr ? "جارٍ قراءة الملف..." : "Reading the file...") + '</p>';
+      return;
+    }
+    var mat = currentMaterial();
+    var est = estimateFor(mat);
+    var d = uploadState.dims;
+    var maxDim = Math.max(d.x, d.y, d.z);
+    var qty = currentQty();
+    var dimsText = formatDim(d.x) + " × " + formatDim(d.y) + " × " + formatDim(d.z) + " " + (isAr ? "مم" : "mm");
+    var gramsText = est ? "~" + formatGrams(est.grams) + (isAr ? " جم" : " g") : "—";
+    var costText = est ? "~" + money(Math.round(est.cost), isAr) : "—";
+    var alerts = "";
+    if (maxDim > BUILD_LIMIT_MM) {
+      alerts += '<p class="stl-alert">' + (isAr
+        ? "أكبر من حجم البناء 256 × 256 × 256 مم. قد يحتاج النموذج إلى تصغير أو تقسيم."
+        : "Bigger than our 256 × 256 × 256 mm build volume. It may need scaling or splitting into parts.") + '</p>';
+    }
+    if (!est) {
+      alerts += '<p class="stl-alert">' + (isAr
+        ? "لم نتمكن من قراءة حجم مغلق من الملف. سنفحصه يدوياً."
+        : "We could not read a closed volume from this file. We will check it by hand.") + '</p>';
+    }
+    var qtyNote = "";
+    if (est && qty > 1) {
+      qtyNote = '<p class="stl-note">' + esc(isAr
+        ? "لـ " + qty + " قطع: ~" + formatGrams(est.grams * qty) + " جم وتكلفة خامة ~" + money(Math.round(est.cost * qty), isAr)
+        : "For " + qty + " pieces: ~" + formatGrams(est.grams * qty) + " g and ~" + money(Math.round(est.cost * qty), isAr) + " material cost") + '</p>';
+    }
+    var note = isAr
+      ? "تقدير تقريبي لخامة " + mat.nameAr + " بحشو 20% وإعدادات عادية. ليس عرض سعر نهائياً. أرفق ملف STL في واتساب أو البريد."
+      : "Rough estimate for " + mat.nameEn + " at 20% infill and standard settings. Not a final quote. Attach the STL in WhatsApp or email.";
+    box.innerHTML =
+      '<div class="stl-file"><span>' + esc(uploadState.name) + ' <small>· ' + formatBytes(uploadState.size) + '</small></span>' +
+      '<button type="button" class="stl-remove" data-stl-remove>' + (isAr ? "إزالة" : "Remove") + '</button></div>' +
+      '<div class="stl-stats">' +
+        stlStat(isAr ? "الأبعاد" : "Dimensions", dimsText) +
+        stlStat(isAr ? "المثلثات" : "Triangles", formatCount(uploadState.triangles)) +
+        stlStat(isAr ? "الحجم الصلب" : "Solid volume", uploadState.volumeCm3.toFixed(2) + (isAr ? " سم³" : " cm³")) +
+        stlStat(isAr ? "الوزن التقديري" : "Est. weight", gramsText) +
+        stlStat(isAr ? "تكلفة الخامة التقديرية" : "Est. material cost", costText) +
+      '</div>' + alerts + qtyNote + '<p class="stl-note">' + esc(note) + '</p>';
+  }
+
+  function stlMessageLines(isAr, mat, qty) {
+    if (!uploadState || uploadState.loading) return [];
+    var d = uploadState.dims;
+    var dimsText = formatDim(d.x) + " × " + formatDim(d.y) + " × " + formatDim(d.z) + " " + (isAr ? "مم" : "mm");
+    var est = estimateFor(mat);
+    var lines = isAr
+      ? ["الملف: " + uploadState.name + " (" + formatBytes(uploadState.size) + ")", "الأبعاد: " + dimsText]
+      : ["File: " + uploadState.name + " (" + formatBytes(uploadState.size) + ")", "Dimensions: " + dimsText];
+    if (est) {
+      lines.push(isAr
+        ? "الوزن التقديري: ~" + formatGrams(est.grams) + " جم للقطعة"
+        : "Est. weight: ~" + formatGrams(est.grams) + " g per piece");
+      lines.push(isAr
+        ? "تكلفة الخامة التقديرية: ~" + money(Math.round(est.cost), isAr) + " للقطعة"
+        : "Rough material cost: ~" + money(Math.round(est.cost), isAr) + " per piece");
+    }
+    return lines;
+  }
+
   function buildQuoteMessage() {
     var isAr = lang === "ar";
     var matSel = $("quoteMaterial");
@@ -237,11 +465,12 @@
         "",
         "الخامة: " + mat.nameAr + (color ? " — " + color.ar : ""),
         "الكمية: " + qty,
-        "التوصيل: " + city.ar,
+        "التوصيل: " + city.ar
+      ].concat(stlMessageLines(true, mat, qty), [
         "ملاحظات: " + (notes || "—"),
         "",
         "سأرسل الملف هنا."
-      ];
+      ]);
       return linesAr.join("\n");
     }
     var linesEn = [
@@ -249,15 +478,17 @@
       "",
       "Material: " + mat.nameEn + (color ? " — " + color.en : ""),
       "Quantity: " + qty,
-      "Delivery: " + city.en,
+      "Delivery: " + city.en
+    ].concat(stlMessageLines(false, mat, qty), [
       "Notes: " + (notes || "—"),
       "",
       "I will send the file here."
-    ];
+    ]);
     return linesEn.join("\n");
   }
 
   function updateQuoteLinks() {
+    renderStlResult();
     var wa = $("waQuoteBtn");
     var mail = $("emailQuoteBtn");
     if (!wa && !mail) return;
@@ -306,6 +537,30 @@
     });
     var form = $("quoteForm");
     if (form) form.addEventListener("submit", function (e) { e.preventDefault(); updateQuoteLinks(); });
+
+    var stlInput = $("stlFile");
+    if (stlInput) stlInput.addEventListener("change", function () {
+      if (!stlInput.value) return;
+      var file = stlInput.files && stlInput.files[0];
+      if (file) handleStlFile(file);
+    });
+    var stlDrop = $("stlDrop");
+    if (stlDrop) {
+      ["dragenter", "dragover"].forEach(function (ev) {
+        stlDrop.addEventListener(ev, function (e) { e.preventDefault(); stlDrop.classList.add("dragover"); });
+      });
+      ["dragleave", "dragend", "drop"].forEach(function (ev) {
+        stlDrop.addEventListener(ev, function (e) { e.preventDefault(); stlDrop.classList.remove("dragover"); });
+      });
+      stlDrop.addEventListener("drop", function (e) {
+        var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) handleStlFile(file);
+      });
+    }
+    var stlResult = $("stlResult");
+    if (stlResult) stlResult.addEventListener("click", function (e) {
+      if (e.target && e.target.closest && e.target.closest("[data-stl-remove]")) removeStl();
+    });
 
     applyStaticLang(lang);
   }
